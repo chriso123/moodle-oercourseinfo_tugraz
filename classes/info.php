@@ -150,6 +150,7 @@ class info implements external_metadata {
         $module = $currentcourse->get_submodule();
         $coursesemester = null;
         $courseyear = null;
+        $newestvalue = 0;
         switch ($currentcourse->get_type_of_course()) {
             case 'lectures':
                 $mappings = $module->read_mapping();
@@ -173,9 +174,12 @@ class info implements external_metadata {
                     $newest = substr($mapping->information, 0, 4);
                     if (preg_match('/[W|S]S[0-9]{2}/', $newest)) {
                         $localyear = intval(substr($newest, 2, 2));
-                        // The semester has to be WS or SS for all mappings, so it is easy to assign.
-                        $coursesemester = substr($newest, 0, 2);
-                        if ($localyear > $courseyear) {
+                        $localsemester = substr($newest, 0, 2);
+                        // Semester and year have to be from the same mapping. In the same year the winter semester is newer.
+                        $value = $localsemester == 'WS' ? $localyear + 0.5 : $localyear;
+                        if ($value > $newestvalue) {
+                            $newestvalue = $value;
+                            $coursesemester = $localsemester;
                             $courseyear = $localyear;
                         }
                     }
