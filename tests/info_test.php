@@ -28,8 +28,7 @@ namespace oercourseinfo_tugraz;
 use coursesync_lectures\course_syncer;
 use coursesync_lectures\module;
 use local_coursesync\currentcourse;
-use local_oer\forms\fileinfo_form;
-use local_oer\fromform;
+use local_oer\metadata\courseinfo;
 use local_oer\testcourse;
 use local_tugrazonlinewebservice\gatewayapi_trait;
 
@@ -42,10 +41,11 @@ require_once(__DIR__ . '/../../../../tugrazonlinewebservice/tests/helper/gateway
 /**
  * Class info_test
  *
- * @coversDefaultClass \oercourseinfo_tugraz\info
+ * @covers \oercourseinfo_tugraz\info
  */
 final class info_test extends \advanced_testcase {
     use gatewayapi_trait;
+
     /**
      * The testcourse created in setup.
      *
@@ -104,7 +104,6 @@ final class info_test extends \advanced_testcase {
      * @return void
      * @throws \dml_exception
      * @throws \moodle_exception
-     * @covers ::load_data
      */
     public function test_load_data(): void {
         $this->resetAfterTest();
@@ -123,6 +122,7 @@ final class info_test extends \advanced_testcase {
         $this->assertEquals('de', $courseinfo->language);
         $this->assertEquals('Test Teacher', $courseinfo->lecturer);
         $this->assertEquals('tugraz', $courseinfo->subplugin);
+        $this->assertSame('', $courseinfo->organisation, 'The organisation is not part of the test data.');
     }
 
     /**
@@ -130,7 +130,6 @@ final class info_test extends \advanced_testcase {
      *
      * @return void
      * @throws \dml_exception
-     * @covers ::add_metadata_fields
      */
     public function test_add_metadata_fields(): void {
         $this->resetAfterTest();
@@ -147,5 +146,114 @@ final class info_test extends \advanced_testcase {
         $this->assertCount(2, $result);
         $this->assertEquals('WS', $result['semester']);
         $this->assertEquals(2023, $result['year']);
+    }
+
+    /**
+     * Test that the name of the organisation is added.
+     *
+     * @return void
+     */
+    public function test_load_data_organisation(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $DB->set_field('coursesync_lectures_courses', 'orgunitid', 100, ['courseid' => 132456]);
+        $result = [];
+        (new info())->load_data($this->course->id, $result);
+        $this->assertSame('Institut für alles', $result['MAT123']->organisation);
+    }
+
+    /**
+     * Test that lecturers without a Moodle account are skipped.
+     *
+     * @return void
+     */
+    public function test_load_data_unknown_lecturer(): void {
+        global $DB;
+        $this->resetAfterTest();
+        delete_user($DB->get_record('user', ['username' => 'lect111'], '*', MUST_EXIST));
+        $result = [];
+        (new info())->load_data($this->course->id, $result);
+        $this->assertSame('', $result['MAT123']->lecturer);
+    }
+
+    /**
+     * Test a course without a mapping, already existing metadata must not be changed.
+     *
+     * @return void
+     */
+    public function test_course_without_mapping(): void {
+        $this->resetAfterTest();
+        $course = $this->getDataGenerator()->create_course();
+        $result = ['existing' => new \stdClass()];
+        (new info())->load_data($course->id, $result);
+        $this->assertSame(['existing'], array_keys($result));
+
+        // The global setting is used for the semester.
+        $this->assertEquals(['semester' => 'WS', 'year' => 2023], info::add_metadata_fields($course->id));
+    }
+
+    /**
+     * Additional mappings of the course and the expected semester.
+     *
+     * The course already has a mapping for the winter semester 2023.
+     *
+     * @return array
+     */
+    public static function mapping_provider(): array {
+        return [
+            'Older mapping' => [false, [['s', 2022]], 'WS', 2023],
+            'Same year, winter semester is newer' => [false, [['s', 2023]], 'WS', 2023],
+            'First mapping is ignored' => [true, [['s', 2022]], 'SS', 2022],
+            'Newest mapping is in the middle' => [true, [['w', 2021], ['s', 2023], ['s', 2022]], 'SS', 2023],
+            'All mappings are ignored' => [true, [], 'WS', 2023],
+        ];
+    }
+
+    /**
+     * Test that semester and year are from the newest mapping that is not ignored.
+     *
+     * @dataProvider mapping_provider
+     * @param bool $ignorefirst Ignore the mapping created in setup
+     * @param array $mappings Additional mappings
+     * @param string $semester Expected semester
+     * @param int $year Expected year
+     * @return void
+     */
+    public function test_add_metadata_fields_multiple_mappings(
+        bool $ignorefirst,
+        array $mappings,
+        string $semester,
+        int $year
+    ): void {
+        global $DB;
+        $this->resetAfterTest();
+        (new testcourse())->sync_course_info($this->course->id);
+        if ($ignorefirst) {
+            $DB->set_field('local_oer_courseinfo', 'ignored', 1, ['courseid' => $this->course->id, 'coursecode' => 'MAT123']);
+        }
+        foreach ($mappings as $key => [$semestertime, $courseyear]) {
+            $code = 'OER10' . $key;
+            $DB->insert_record('coursesync_lectures_courses', [
+                'courseid' => 900 + $key,
+                'coursecode' => $code,
+                'title' => $code,
+                'semester' => $semestertime,
+                'year' => $courseyear,
+            ]);
+            $DB->insert_record('coursesync_lectures_mapping', [
+                'courseid' => $this->course->id,
+                'identifier' => $code,
+                'semesters' => 4,
+                'semestertime' => $semestertime,
+            ]);
+            $courseinfo = courseinfo::get_default_metadata_object($this->course->id);
+            $courseinfo->coursecode = $code;
+            $courseinfo->coursename = $code;
+            $DB->insert_record('local_oer_courseinfo', $courseinfo);
+        }
+        $this->assertEquals(
+            ['semester' => $semester, 'year' => $year],
+            info::add_metadata_fields($this->course->id)
+        );
     }
 }
