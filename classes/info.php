@@ -156,10 +156,17 @@ class info implements external_metadata {
                 foreach ($mappings as $mapping) {
                     // Find out if this mapping is used by the course metadata.
                     // Or if it is ignored or deleted. Skip for calculation.
-                    if (!$DB->record_exists('local_oer_courseinfo',
-                            ['courseid' => $courseid, 'coursecode' => $mapping->identifier,
-                                    'ignored' => 0,
-                                    'deleted' => 0])) {
+                    if (
+                        !$DB->record_exists(
+                            'local_oer_courseinfo',
+                            [
+                                'courseid' => $courseid,
+                                'coursecode' => $mapping->identifier,
+                                'ignored' => 0,
+                                'deleted' => 0,
+                            ]
+                        )
+                    ) {
                         continue;
                     }
                     // Take the first four characters of the information string, as they mark the newest semester of that mapping.
